@@ -188,11 +188,12 @@ func (b *bot) HandleMessage(msg *Message) error {
 			log.Printf("UNKNOWN_BOUNCE From=%q Subject=%s", msg.From, msg.Subject)
 			return nil
 		}
+
 		err := b.handleBounce(br)
 		if err != nil {
 			log.Printf("BOUNCE_FAILED List=%q Address=%q Error=%s\n", br.List, br.Address, err.Error())
 		} else {
-			log.Printf("BOUNCE_HANDLED List=%q Address=%q\n", br.List, br.Address)
+			log.Printf("BOUNCE_HANDLED List=%q Address=%q Message=%s\n", br.List, br.Address, msg.Body)
 		}
 		// Never return an error back to a bounce
 		return nil

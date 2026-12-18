@@ -118,14 +118,63 @@ func (msg *Message) Reply() *Message {
 	return reply
 }
 
-// ResendAs a list prepares a copy of the message to be used for a list forward
-func (msg *Message) ResendAs(list *list, commandAddress string) *Message {
+// rewriteFrom returns the From header to use when a message is resent on behalf
+// of a list: "Display Name via List Name <list@address>". It also returns the
+// original author's address, to be used as Reply-To. The boolean is false if
+// the original From header could not be parsed. If alias is not empty, it is
+// used as the address instead of the list address (and "via" is left out).
+func rewriteFrom(from string, list *list, alias string) (string, string, bool) {
+	author, err := mail.ParseAddress(from)
+	if err != nil {
+		return "", "", false
+	}
+
+	name := strings.TrimSpace(author.Name)
+	if name == "" {
+		name = author.Address
+	}
+	// Never put an e-mail address in the display name: mail clients and spam
+	// filters treat that as a spoofing attempt.
+	if i := strings.Index(name, "@"); i >= 0 {
+		name = strings.TrimSpace(name[:i])
+	}
+	if name == "" {
+		name = "Unknown"
+	}
+
+	rewritten := mail.Address{
+		Name:    fmt.Sprintf("%s via %s", name, list.displayName()),
+		Address: list.Address,
+	}
+	if alias != "" {
+		// The subscriber has a sender alias: send as that address, without "via"
+		rewritten = mail.Address{Name: name, Address: alias}
+	}
+	return rewritten.String(), author.String(), true
+}
+
+// ResendAs a list prepares a copy of the message to be used for a list forward.
+// If rewriteFromHeader is set, the From header is replaced by the list address
+// (so that the list can send the mail with its own SPF/DKIM identity, even if
+// the author's domain publishes a strict DMARC policy). The original author
+// is kept in Reply-To and X-Original-From. A non-empty alias (the poster's
+// sender alias) replaces the list address in the new From header.
+func (msg *Message) ResendAs(list *list, commandAddress string, rewriteFromHeader bool, alias string) *Message {
 	send := &Message{}
 
-	listID := fmt.Sprintf("%s <%s>", list.Name, list.Address)
+	listID := fmt.Sprintf("%s <%s>", list.displayName(), list.Address)
 
 	send.Subject = msg.Subject
 	send.From = msg.From
+	rewritten := false
+	var originalFrom string
+	if rewriteFromHeader {
+		if newFrom, author, ok := rewriteFrom(msg.From, list, alias); ok {
+			send.From = newFrom
+			originalFrom = author
+			rewritten = true
+		}
+	}
 	send.To = msg.To
 	send.Cc = msg.Cc
 	send.Date = msg.Date
@@ -133,7 +182,7 @@ func (msg *Message) ResendAs(list *list, commandAddress string) *Message {
 	send.Address = msg.Address
 	send.InReplyTo = msg.InReplyTo
 	send.Precedence = "bulk"
-	send.ListID = listID
+	send.ListID = fmt.Sprintf("%s <%s>", list.displayName(), list.listIDLabel())
 	send.ListUnsubscribe = fmt.Sprintf("<mailto:%s?subject=unsubscribe%%20%s>", commandAddress, list.Address)
 	send.ListSubscribe = fmt.Sprintf("<mailto:%s?subject=subscribe%%20%s>", commandAddress, list.Address)
 	send.XMailingList = listID
@@ -148,7 +197,7 @@ func (msg *Message) ResendAs(list *list, commandAddress string) *Message {
 		for _, bcc := range bccList {
 			bcc.Address = strings.ToLower(bcc.Address)
 			if bcc.Address == list.Address {
-				send.Bcc = list.Name + " <" + list.Address + ">"
+				send.Bcc = list.displayName() + " <" + list.Address + ">"
 				break
 			}
 		}
@@ -173,6 +222,12 @@ func (msg *Message) ResendAs(list *list, commandAddress string) *Message {
 			continue
 		case "Arc-Authentication-Results":
 			continue
+		case "Dkim-Signature", "Domainkey-Signature":
+			// The author's signature covers the original From header, so it
+			// cannot validate any more once the From header is rewritten.
+			if rewritten {
+				continue
+			}
 		case "Arc-Message-Signature":
 			continue
 		case "Arc-Seal":
@@ -197,6 +252,14 @@ func (msg *Message) ResendAs(list *list, commandAddress string) *Message {
 		}
 
 		send.Headers[canonicKey] = values
+	}
+
+	if rewritten {
+		// Replies should reach the author, unless the author asked otherwise
+		if len(send.Headers["Reply-To"]) == 0 {
+			send.Headers["Reply-To"] = []string{originalFrom}
+		}
+		send.Headers["X-Original-From"] = []string{originalFrom}
 	}
 
 	return send

@@ -21,6 +21,14 @@ type Config struct {
 	SMTPUsername   string   `ini:"smtp_username"`
 	SMTPPassword   string   `ini:"smtp_password"`
 	Debug          bool     `ini:"debug"`
+	// RewriteFrom controls whether the From header of list mail is rewritten
+	// to the list address ("always", the default) or left untouched ("never").
+	RewriteFrom string `ini:"rewrite_from"`
+}
+
+// rewriteFrom reports whether the From header should be rewritten to the list address
+func (c Config) rewriteFrom() bool {
+	return strings.ToLower(strings.TrimSpace(c.RewriteFrom)) != "never"
 }
 
 // A bot represents a mailing list bot
@@ -104,6 +112,33 @@ func (b *bot) Unsubscribe(address string, listAddress string, admin bool) (*list
 		}
 		log.Printf("SUBSCRIPTION_REMOVED User=%q List=%q\n", address, listAddress)
 	}
+	return list, nil
+}
+
+// SetAlias sets (or, if alias is empty, clears) the sender alias of a subscription
+func (b *bot) SetAlias(address string, listAddress string, alias string) (*list, error) {
+	list, err := b.LookupList(listAddress)
+	if err != nil {
+		return nil, err
+	}
+
+	if list == nil {
+		return nil, fmt.Errorf("Unable to set alias on %s - it is not a valid mailing list", listAddress)
+	}
+
+	subscription, err := list.IsSubscribed(address)
+	if err != nil {
+		return nil, err
+	}
+	if subscription == nil {
+		return list, fmt.Errorf("%s isn't subscribed to %s", address, list.Address)
+	}
+
+	if err = list.SetAlias(address, alias); err != nil {
+		return list, fmt.Errorf("Setting alias on %s failed with error: %s", list.Address, err.Error())
+	}
+
+	log.Printf("ALIAS_SET User=%q List=%q Alias=%q\n", address, list.Address, alias)
 	return list, nil
 }
 
@@ -221,7 +256,13 @@ func (b *bot) HandleMessage(msg *Message) error {
 				continue
 			}
 
-			listMsg := msg.ResendAs(list, b.CommandAddress)
+			// Use the sender alias of the poster, if the poster is a subscriber with one
+			alias := ""
+			if subscription, err := list.IsSubscribed(obj.Address); err == nil && subscription != nil {
+				alias = subscription.Alias
+			}
+
+			listMsg := msg.ResendAs(list, b.CommandAddress, b.rewriteFrom(), alias)
 
 			if err := list.Archive(listMsg); err != nil {
 				log.Printf("ARCHIVAL_FAILED listAddress=%q Id=%q From=%q To=%q Cc=%q Bcc=%q Subject=%q\n",

@@ -22,6 +22,7 @@ type Backend interface {
 	ListSubscribe(Definition, string) error
 	ListUnsubscribe(Definition, string) error
 	ListSetBounce(Definition, string, uint16, time.Time) error
+	ListSetAlias(Definition, string, string) error
 	ListSubscribers(Definition) ([]Subscription, error)
 	ListIsSubscribed(Definition, string) (*Subscription, error)
 	ListArchive(Definition, *Message) error
@@ -89,6 +90,9 @@ func NewList(backend Backend, definition Definition) *list {
 	}
 	l.SetBounce = func(a string, c uint16, t time.Time) error {
 		return backend.ListSetBounce(definition, a, c, t)
+	}
+	l.SetAlias = func(a string, alias string) error {
+		return backend.ListSetAlias(definition, a, alias)
 	}
 	l.Subscribers = func() ([]Subscription, error) {
 		return backend.ListSubscribers(definition)

@@ -107,6 +107,7 @@ func (b *SQLBackend) openDB() (err error) {
 				bounces INTEGER NOT NULL DEFAULT 0,
 				last_bounce DATETIME NOT NULL DEFAULT '1970-01-01 00:00:00',
 				comment VARCHAR(255),
+				sender_alias VARCHAR(255) NOT NULL DEFAULT '',
 				UNIQUE KEY list_user (list,user)
 			)`,
 			`CREATE TABLE IF NOT EXISTS archive (
@@ -145,6 +146,7 @@ func (b *SQLBackend) openDB() (err error) {
 				user TEXT NOT NULL,
 				bounces INTEGER NOT NULL DEFAULT 0,
 				last_bounce DATETIME NOT NULL DEFAULT 0,
+				sender_alias TEXT NOT NULL DEFAULT '',
 				UNIQUE(list,user)
 			)`,
 			`CREATE TABLE IF NOT EXISTS archive (
@@ -170,7 +172,17 @@ func (b *SQLBackend) openDB() (err error) {
 		}
 	}
 
-	return nil
+	// Databases created by older versions don't have the sender_alias column yet
+	rows, err := b.db.Query("SELECT sender_alias FROM subscriptions LIMIT 1")
+	if err == nil {
+		return rows.Close()
+	}
+	if driver == "mysql" {
+		_, err = b.db.Exec("ALTER TABLE subscriptions ADD COLUMN sender_alias VARCHAR(255) NOT NULL DEFAULT ''")
+	} else {
+		_, err = b.db.Exec("ALTER TABLE subscriptions ADD COLUMN sender_alias TEXT NOT NULL DEFAULT ''")
+	}
+	return err
 }
 
 func (b *SQLBackend) openLog() error {
@@ -324,7 +336,7 @@ func (b *SQLBackend) ListIsSubscribed(l list.Definition, user string) (*list.Sub
 	s := &list.Subscription{
 		Address: user,
 	}
-	err := b.db.QueryRow("SELECT bounces, last_bounce FROM subscriptions WHERE user=? AND list=?", user, l.Address).Scan(&s.Bounces, &s.LastBounce)
+	err := b.db.QueryRow("SELECT bounces, last_bounce, sender_alias FROM subscriptions WHERE user=? AND list=?", user, l.Address).Scan(&s.Bounces, &s.LastBounce, &s.Alias)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -337,7 +349,7 @@ func (b *SQLBackend) ListIsSubscribed(l list.Definition, user string) (*list.Sub
 
 // ListSubscribers method
 func (b *SQLBackend) ListSubscribers(l list.Definition) ([]list.Subscription, error) {
-	rows, err := b.db.Query("SELECT user, bounces, last_bounce FROM subscriptions WHERE list=?", l.Address)
+	rows, err := b.db.Query("SELECT user, bounces, last_bounce, sender_alias FROM subscriptions WHERE list=?", l.Address)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +359,7 @@ func (b *SQLBackend) ListSubscribers(l list.Definition) ([]list.Subscription, er
 
 	for rows.Next() {
 		s := list.Subscription{}
-		err = rows.Scan(&s.Address, &s.Bounces, &s.LastBounce)
+		err = rows.Scan(&s.Address, &s.Bounces, &s.LastBounce, &s.Alias)
 		if err != nil {
 			return nil, err
 		}
@@ -361,6 +373,12 @@ func (b *SQLBackend) ListSubscribers(l list.Definition) ([]list.Subscription, er
 // ListSubscribe method
 func (b *SQLBackend) ListSubscribe(l list.Definition, user string) error {
 	_, err := b.db.Exec("INSERT INTO subscriptions (user,list) VALUES(?,?)", user, l.Address)
+	return err
+}
+
+// ListSetAlias method
+func (b *SQLBackend) ListSetAlias(l list.Definition, user string, alias string) error {
+	_, err := b.db.Exec("UPDATE subscriptions SET sender_alias = ? WHERE user=? AND list=?", alias, user, l.Address)
 	return err
 }
 

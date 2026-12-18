@@ -28,6 +28,9 @@ type Command struct {
 	subscribeOptions   *commandSubscriptionOptions
 	unsubscribeCmd     *kingpin.CmdClause
 	unsubscribeOptions *commandSubscriptionOptions
+	aliasCmd           *kingpin.CmdClause
+	aliasOptions       *commandSubscriptionOptions
+	aliasValue         *string
 	w                  io.Writer
 	rc                 *int
 }
@@ -84,11 +87,14 @@ func AddCommand(app *kingpin.Application, admin bool, userAddress string, botFac
 		c.createCmd = app.Command("create", "Create a list").Action(c.create)
 		c.modifyCmd = app.Command("modify", "Update a list").Alias("update").Action(c.modify)
 		c.deleteCmd = app.Command("delete", "Delete a list").Action(c.delete)
+		c.aliasCmd = app.Command("alias", "Set the sender alias of a subscriber: mail they post to the list is sent from this address instead of the list address").Action(c.alias)
 
 		c.listAll = c.listCmd.Flag("all", "Also list hidden lists").Short('a').Bool()
 		c.createOptions = addCommandListOptions(c.createCmd)
 		c.modifyOptions = addCommandListOptions(c.modifyCmd)
 		c.deleteList = c.deleteCmd.Arg("list", "The list address").Required().String()
+		c.aliasOptions = addCommandSubscriptionOptions(c.aliasCmd, userAddress, admin, true)
+		c.aliasValue = c.aliasCmd.Arg("alias", "The sender alias address, leave empty to remove the alias").String()
 	}
 
 	c.subscribeOptions = addCommandSubscriptionOptions(c.subscribeCmd, userAddress, admin, true)
@@ -154,6 +160,12 @@ func (c *Command) parseAddresses(*kingpin.ParseContext) error {
 	if c.unsubscribeOptions != nil {
 		addressVars = append(addressVars, c.unsubscribeOptions.List)
 		addressVars = append(addressVars, c.unsubscribeOptions.Address)
+	}
+
+	if c.aliasOptions != nil {
+		addressVars = append(addressVars, c.aliasOptions.List)
+		addressVars = append(addressVars, c.aliasOptions.Address)
+		addressVars = append(addressVars, c.aliasValue)
 	}
 
 	for _, address := range addressVars {
@@ -414,5 +426,20 @@ func (c *Command) unsubscribe(ctx *kingpin.ParseContext) error {
 		return err
 	}
 	fmt.Fprintf(c.w, "You are now unsubscribed from %s.\n", list.Address)
+	return nil
+}
+
+func (c *Command) alias(ctx *kingpin.ParseContext) error {
+	bot := c.botFactory(ctx)
+
+	list, err := bot.SetAlias(*c.aliasOptions.Address, *c.aliasOptions.List, *c.aliasValue)
+	if err != nil {
+		return err
+	}
+	if *c.aliasValue == "" {
+		fmt.Fprintf(c.w, "Removed the sender alias of %s on %s.\n", *c.aliasOptions.Address, list.Address)
+	} else {
+		fmt.Fprintf(c.w, "Mail from %s to %s is now sent from %s.\n", *c.aliasOptions.Address, list.Address, *c.aliasValue)
+	}
 	return nil
 }

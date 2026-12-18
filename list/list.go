@@ -32,6 +32,9 @@ type Subscription struct {
 	Address    string
 	Bounces    uint16
 	LastBounce time.Time
+	// Alias is an optional sender address. If set, mail posted to the list by
+	// this subscriber is sent from this address instead of the list address.
+	Alias string
 }
 
 // List represents a mailing list
@@ -40,9 +43,25 @@ type list struct {
 	Subscribe    func(string) error
 	Unsubscribe  func(string) error
 	SetBounce    func(string, uint16, time.Time) error
+	SetAlias     func(string, string) error
 	Subscribers  func() ([]Subscription, error)
 	IsSubscribed func(string) (*Subscription, error)
 	Archive      func(*Message) error
+}
+
+// displayName returns the name of the list, or the local part of its address
+// if it has no name. It never contains an "@".
+func (list *list) displayName() string {
+	if name := strings.TrimSpace(list.Name); name != "" {
+		return name
+	}
+	return strings.SplitN(list.Address, "@", 2)[0]
+}
+
+// listIDLabel returns the list address in the format required for a List-Id
+// header (RFC 2919): "list.example.com" instead of "list@example.com".
+func (list *list) listIDLabel() string {
+	return strings.Replace(list.Address, "@", ".", 1)
 }
 
 // CanPost checks if the user is authorised to post to this mailing list
@@ -112,10 +131,14 @@ func (list *list) String() string {
 	subscribers, _ := list.Subscribers()
 	for _, subscription := range subscribers {
 		ok, _ := list.CheckBounces(subscription)
+		who := subscription.Address
+		if subscription.Alias != "" {
+			who += " as " + subscription.Alias
+		}
 		if ok {
-			out += fmt.Sprintf("\n  - %s (%d bounces, last on %s)", subscription.Address, subscription.Bounces, subscription.LastBounce)
+			out += fmt.Sprintf("\n  - %s (%d bounces, last on %s)", who, subscription.Bounces, subscription.LastBounce)
 		} else {
-			out += fmt.Sprintf("\n  - %s (disabled, %d bounces, last on %s)", subscription.Address, subscription.Bounces, subscription.LastBounce)
+			out += fmt.Sprintf("\n  - %s (disabled, %d bounces, last on %s)", who, subscription.Bounces, subscription.LastBounce)
 		}
 	}
 	return out

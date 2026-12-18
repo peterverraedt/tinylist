@@ -77,6 +77,14 @@ smtp_hostname = "smtp.example.com"
 smtp_port = 25
 smtp_username = "tinylist"
 smtp_password = "hunter2"
+
+# Optional: rewrite the From header of list mail (default "always"). The mail
+# is sent as "Author Name via List Name <list@example.com>", with the author's
+# address in Reply-To and X-Original-From. This keeps mail from authors whose
+# domain publishes a strict DMARC policy deliverable, and lets your outgoing
+# SMTP server sign the mail with your own DKIM key. Use "never" to forward the
+# original From header (and its DKIM signature) untouched.
+rewrite_from = always
 ```
 
 Create a list by invoking
@@ -85,6 +93,20 @@ tinylist create --list=golang@example.com --name="Go programming" --description=
 tinylist create --list=announce@example.com --name="Announcements" --description="Important announcements" --poster admin@example.com --poster moderator@example.com
 tinylist create --list=robertpaulson99@example.com --name "fight club" --flag subscribers_only --flag hidden
 ```
+
+By default tinylist sends list mail with the list address in the From header
+(see `rewrite_from` above). To let a subscriber post as a specific address
+instead, for example one on your own domain, set a sender alias. Mail posted
+by that subscriber is then sent as `Author Name <alias@example.com>`, without
+"via". Only admins can set aliases; give an empty alias to remove it:
+```bash
+tinylist alias member@example.net golang@example.com member@example.com
+tinylist alias member@example.net golang@example.com ""
+```
+Admins can also email the command, e.g. with the subject
+`alias golang@example.com member@example.com --address=member@example.net`.
+The alias is only used while `rewrite_from` is enabled, and your outgoing SMTP
+server must be allowed to send as the alias address.
 
 Lastly, you need to hook the desired incoming addresses to tinylist:
 
